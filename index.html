@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Development Chart Search</title>
+<style>
+:root{color-scheme:light;--ink:#202522;--muted:#68736c;--line:#e2e8e3;--paper:#f5f7f4;--green:#315d48;--green2:#e8f0eb;--white:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:#243b30;color:white;padding:30px max(20px,calc((100% - 1180px)/2))}
+header .eyebrow{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:#c7d7cb}
+h1{font-size:clamp(25px,4vw,36px);line-height:1.15;margin:7px 0}
+header p{margin:8px 0 0;color:#d9e3dc}
+main{max-width:1180px;margin:24px auto;padding:0 18px}
+.panel{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 4px 18px #20382a08}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:12px}
+label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin:0 0 5px}
+input,select{width:100%;height:42px;border:1px solid #d5ddd7;border-radius:8px;background:white;padding:0 11px;color:var(--ink);font:inherit}
+input:focus,select:focus{outline:2px solid #9bb8a5;outline-offset:1px}
+.actions{display:flex;gap:10px;align-items:center;margin-top:13px;flex-wrap:wrap}
+button{border:0;border-radius:8px;padding:10px 15px;font:600 14px system-ui;cursor:pointer}
+.primary{background:var(--green);color:white}.secondary{background:var(--green2);color:var(--green)}
+.status{color:var(--muted);font-size:13px;margin-left:auto}
+.table-wrap{overflow:auto;margin-top:18px;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:790px;background:white}
+th,td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;background:#f0f4f0;color:#536159;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+tbody tr:hover{background:#f8faf8}
+td.time{font-variant-numeric:tabular-nums;font-weight:650}
+.empty{text-align:center;padding:35px;color:var(--muted)}
+.footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+.note{margin:14px 2px 30px;color:var(--muted);font-size:12px}
+@media(max-width:900px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters .wide{grid-column:1/-1}}
+@media(max-width:520px){header{padding:24px 18px}.filters{grid-template-columns:1fr}.filters .wide{grid-column:auto}.status{margin-left:0;width:100%}main{margin-top:15px;padding:0 12px}.panel{padding:13px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="eyebrow">Darkroom reference</div>
+  <h1>Film Development Chart</h1>
+  <p>Search development times by film, developer, dilution, ISO and format.</p>
+</header>
+<main>
+  <section class="panel" aria-label="Search filters">
+    <div class="filters">
+      <div class="wide"><label for="q">Search film or developer</label><input id="q" type="search" placeholder="e.g. Fomapan 200, Rodinal…" autocomplete="off"></div>
+      <div><label for="film">Film</label><select id="film"><option value="">All films</option></select></div>
+      <div><label for="developer">Developer</label><select id="developer"><option value="">All developers</option></select></div>
+      <div><label for="iso">ASA / ISO</label><select id="iso"><option value="">All speeds</option></select></div>
+      <div><label for="dilution">Dilution</label><select id="dilution"><option value="">All dilutions</option></select></div>
+      <div><label for="temp">Temperature</label><select id="temp"><option value="">All temperatures</option></select></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="reset">Clear filters</button>
+      <button class="secondary" id="download">Download filtered CSV</button>
+      <span class="status" id="status">Loading chart…</span>
+    </div>
+  </section>
+
+  <section class="table-wrap" aria-live="polite">
+    <table>
+      <thead><tr><th>Film</th><th>Developer</th><th>Dilution</th><th>ASA / ISO</th><th>35mm (min)</th><th>120 (min)</th><th>Sheet (min)</th><th>Temp</th></tr></thead>
+      <tbody id="results"><tr><td colspan="8" class="empty">Loading development chart…</td></tr></tbody>
+    </table>
+  </section>
+  <div class="footer"><span id="shown"></span><button class="secondary" id="more" hidden>Show more results</button></div>
+  <p class="note">Times are displayed as recorded in the supplied CSV (minutes; decimal values are not converted to mm:ss). Always verify a development time and processing procedure before use. This is an offline search interface for the supplied dataset.</p>
+</main>
+<script>
+const CSV_FILE = "massive_dev_chart.csv";
+const PAGE_SIZE = 100;
+const fields = ["Film","Developer","Dilution","ASA/ISO","35mm","120","Sheet","Temp"];
+let allRows = [], filteredRows = [], shownCount = PAGE_SIZE;
+const $ = id => document.getElementById(id);
+function parseCSV(text){
+  const rows=[]; let row=[], cell="", quoted=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i], n=text[i+1];
+    if(quoted){if(c==='"'&&n==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}
+    else if(c==='"')quoted=true;
+    else if(c===","){row.push(cell);cell="";}
+    else if(c==="\n"){row.push(cell.replace(/\r$/,""));if(row.some(v=>v!==""))rows.push(row);row=[];cell="";}
+    else cell+=c;
+  }
+  if(cell.length||row.length){row.push(cell.replace(/\r$/,""));rows.push(row);}
+  const header=rows.shift().map(x=>x.replace(/^\uFEFF/,"").trim());
+  return rows.map(r=>Object.fromEntries(header.map((h,i)=>[h,(r[i]||"").trim()])));
+}
+function unique(key){return [...new Set(allRows.map(r=>r[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"}));}
+function fillSelect(id, values){
+  const el=$(id); for(const value of values){const o=document.createElement("option");o.value=value;o.textContent=value;el.appendChild(o);}
+}
+function escapeHTML(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyFilters(){
+  const q=$("q").value.trim().toLowerCase();
+  const f=$("film").value,d=$("developer").value,i=$("iso").value,di=$("dilution").value,t=$("temp").value;
+  filteredRows=allRows.filter(r=>
+    (!q||fields.some(k=>(r[k]||"").toLowerCase().includes(q))) &&
+    (!f||r.Film===f)&&(!d||r.Developer===d)&&(!i||r["ASA/ISO"]===i)&&(!di||r.Dilution===di)&&(!t||r.Temp===t)
+  );
+  shownCount=PAGE_SIZE; render();
+}
+function render(){
+  const slice=filteredRows.slice(0,shownCount);
+  $("results").innerHTML=slice.length?slice.map(r=>`<tr>
+    <td>${escapeHTML(r.Film)}</td><td>${escapeHTML(r.Developer)}</td><td>${escapeHTML(r.Dilution)}</td>
+    <td>${escapeHTML(r["ASA/ISO"])}</td><td class="time">${escapeHTML(r["35mm"])||"—"}</td>
+    <td class="time">${escapeHTML(r["120"])||"—"}</td><td class="time">${escapeHTML(r["Sheet"])||"—"}</td><td>${escapeHTML(r.Temp)}</td>
+  </tr>`).join(""):`<tr><td colspan="8" class="empty">No matching development times found.</td></tr>`;
+  $("status").textContent=`${filteredRows.length.toLocaleString()} matching entries`;
+  $("shown").textContent=`Showing ${slice.length.toLocaleString()} of ${filteredRows.length.toLocaleString()} results`;
+  $("more").hidden=shownCount>=filteredRows.length;
+}
+function downloadCSV(){
+  const quote=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+  const lines=[fields.map(quote).join(","),...filteredRows.map(r=>fields.map(k=>quote(r[k])).join(","))];
+  const blob=new Blob(["\uFEFF"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="filtered_dev_chart.csv";a.click();URL.revokeObjectURL(url);
+}
+async function init(){
+  try{
+    const response=await fetch(CSV_FILE); if(!response.ok)throw new Error("Could not load CSV ("+response.status+").");
+    allRows=parseCSV(await response.text());
+    fillSelect("film",unique("Film"));fillSelect("developer",unique("Developer"));
+    fillSelect("iso",unique("ASA/ISO"));fillSelect("dilution",unique("Dilution"));fillSelect("temp",unique("Temp"));
+    $("status").textContent=`Loaded ${allRows.length.toLocaleString()} entries`;
+    ["q","film","developer","iso","dilution","temp"].forEach(id=>$(id).addEventListener(id==="q"?"input":"change",applyFilters));
+    $("reset").addEventListener("click",()=>{["q","film","developer","iso","dilution","temp"].forEach(id=>$(id).value="");applyFilters();});
+    $("more").addEventListener("click",()=>{shownCount+=PAGE_SIZE;render();});
+    $("download").addEventListener("click",downloadCSV);
+    applyFilters();
+  }catch(err){$("results").innerHTML=`<tr><td colspan="8" class="empty">${escapeHTML(err.message)}<br>Make sure you start the website using the local server instructions in README.txt.</td></tr>`;$("status").textContent="Dataset unavailable";}
+}
+init();
+</script>
+</body>
+</html>
